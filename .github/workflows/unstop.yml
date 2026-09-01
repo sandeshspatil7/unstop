@@ -5,7 +5,12 @@ on:
     # 03:30 UTC = 09:00 IST, once every day.
     # (GitHub runs schedules in UTC and may delay a few minutes at peak times.)
     - cron: "30 3 * * *"
-  workflow_dispatch: {}   # lets you run it manually from the Actions tab
+  workflow_dispatch:       # lets you run it manually from the Actions tab
+    inputs:
+      test_notify:
+        description: "Send a test Telegram message (skips Unstop check)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write         # needed so the job can commit seen.json back
@@ -30,7 +35,12 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python unstop_notifier.py
+        run: |
+          if [ "${{ inputs.test_notify }}" = "true" ]; then
+            python unstop_notifier.py --test-notify
+          else
+            python unstop_notifier.py
+          fi
 
       - name: Commit updated state
         run: |

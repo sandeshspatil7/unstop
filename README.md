@@ -76,6 +76,10 @@ Add each of these (names must match exactly):
 4. Run it a **second** time to confirm it completes cleanly. From then on it runs
    automatically every day at 9 AM IST and messages you about genuinely new, relevant comps.
 
+> **Test the Telegram pipe on demand:** when you click **Run workflow**, tick the
+> **"Send a test Telegram message"** box. Instead of checking Unstop, it sends one sample
+> message straight to your Telegram — if it arrives, your bot token + chat id are correct.
+
 ---
 
 ## Customising it

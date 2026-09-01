@@ -246,6 +246,22 @@ def main() -> int:
     tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
+    # --test-notify: send ONE sample Telegram message and exit. Confirms your
+    # bot token + chat id work, without touching Unstop or the seen.json state.
+    if "--test-notify" in sys.argv:
+        if not all([tg_token, tg_chat_id]):
+            log("ERROR: Missing TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.")
+            return 1
+        sample = (
+            "✅ Test message from your Unstop notifier.\n\n"
+            "If you can read this, your Telegram bot token and chat id are set up "
+            "correctly. Real alerts will look similar and arrive whenever a new "
+            "MBA/marketing case competition is posted on Unstop."
+        )
+        ok = send_telegram(sample, tg_token, tg_chat_id)
+        log("✓ Test message sent." if ok else "✗ Test message FAILED — check the token/chat id (see error above).")
+        return 0 if ok else 1
+
     dry_run = "--dry-run" in sys.argv
     if not dry_run and not all([gemini_key, tg_token, tg_chat_id]):
         log("ERROR: Missing one of GEMINI_API_KEY / TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.")
