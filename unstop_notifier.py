@@ -7,21 +7,20 @@ Runs on a schedule (via GitHub Actions). Each run it:
   2. Skips anything it has already seen (state kept in seen.json).
   3. Runs new listings through a lightweight keyword pre-filter to save AI quota.
   4. Asks Google Gemini (free API) to judge relevance + write a short summary.
-  5. Sends the relevant ones to your WhatsApp via the free CallMeBot API.
+  5. Sends the relevant ones to you on Telegram via your own bot.
 
-No paid services required. Gemini free tier + CallMeBot + GitHub Actions = $0.
+No paid services required. Gemini free tier + Telegram Bot API + GitHub Actions = $0.
 
 Secrets are read from environment variables (set as GitHub Actions Secrets):
-  GEMINI_API_KEY     -> from https://aistudio.google.com/apikey
-  CALLMEBOT_APIKEY   -> from the CallMeBot WhatsApp activation
-  WHATSAPP_PHONE     -> your number incl. country code, digits only e.g. 919876543210
+  GEMINI_API_KEY       -> from https://aistudio.google.com/apikey
+  TELEGRAM_BOT_TOKEN   -> from @BotFather when you create your bot
+  TELEGRAM_CHAT_ID     -> your numeric Telegram chat id (see README)
 """
 
 import json
 import os
 import sys
 import time
-import urllib.parse
 from pathlib import Path
 
 import requests
@@ -206,17 +205,18 @@ def ask_gemini(comp: dict, api_key: str) -> dict | None:
         return None
 
 
-def send_whatsapp(message: str, phone: str, api_key: str) -> bool:
-    url = (
-        "https://api.callmebot.com/whatsapp.php?"
-        + urllib.parse.urlencode({"phone": phone, "text": message, "apikey": api_key})
-    )
+def send_telegram(message: str, bot_token: str, chat_id: str) -> bool:
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    # Plain text (no parse_mode) so competition titles with special characters
+    # can never break Telegram's Markdown/HTML parser.
+    payload = {"chat_id": chat_id, "text": message, "disable_web_page_preview": False}
     try:
-        r = requests.get(url, timeout=30)
+        r = requests.post(url, json=payload, timeout=30)
         r.raise_for_status()
         return True
     except requests.RequestException as e:
-        log(f"  ! WhatsApp send failed: {e}")
+        detail = getattr(e.response, "text", "") if getattr(e, "response", None) else ""
+        log(f"  ! Telegram send failed: {e} {detail}")
         return False
 
 
@@ -225,7 +225,7 @@ def build_message(comp: dict, verdict: dict) -> str:
     lines = [
         "🎯 New MBA/Marketing Case Competition",
         "",
-        f"*{comp.get('title', 'Untitled')}*",
+        f"{comp.get('title', 'Untitled')}",
         f"🏫 {college}",
         f"📝 {verdict.get('summary', '').strip()}",
         f"🏆 Prize: {prizes_text(comp)}",
@@ -243,12 +243,12 @@ def build_message(comp: dict, verdict: dict) -> str:
 
 def main() -> int:
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    callmebot_key = os.environ.get("CALLMEBOT_APIKEY", "").strip()
-    phone = os.environ.get("WHATSAPP_PHONE", "").strip()
+    tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
     dry_run = "--dry-run" in sys.argv
-    if not dry_run and not all([gemini_key, callmebot_key, phone]):
-        log("ERROR: Missing one of GEMINI_API_KEY / CALLMEBOT_APIKEY / WHATSAPP_PHONE.")
+    if not dry_run and not all([gemini_key, tg_token, tg_chat_id]):
+        log("ERROR: Missing one of GEMINI_API_KEY / TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.")
         return 1
 
     first_run = not SEEN_FILE.exists()
@@ -298,10 +298,10 @@ def main() -> int:
         seen.add(cid)  # successfully evaluated -> never re-evaluate
         if verdict.get("relevant") is True:
             msg = build_message(comp, verdict)
-            if send_whatsapp(msg, phone, callmebot_key):
+            if send_telegram(msg, tg_token, tg_chat_id):
                 notified += 1
-                log(f"  ✓ WhatsApp sent: {title}")
-            time.sleep(2)  # be gentle with CallMeBot
+                log(f"  ✓ Telegram sent: {title}")
+            time.sleep(1)
         else:
             log("  – Not relevant.")
         time.sleep(1)  # be gentle with the Gemini free tier

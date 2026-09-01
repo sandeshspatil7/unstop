@@ -1,11 +1,11 @@
 # Unstop MBA / Marketing Case-Competition Notifier
 
-Get a WhatsApp message whenever a **new MBA / marketing case competition** shows up
+Get a **Telegram message** whenever a **new MBA / marketing case competition** shows up
 on [Unstop](https://unstop.com). A small script checks Unstop once a day, uses Google
 Gemini (free) to summarise each new competition and judge whether it's relevant to you,
-and pings your WhatsApp via CallMeBot. Runs on GitHub Actions.
+and pings you on Telegram. Runs on GitHub Actions.
 
-**Cost: ₹0.** Gemini free tier + CallMeBot (free) + GitHub Actions (free) = nothing to pay.
+**Cost: ₹0.** Gemini free tier + Telegram Bot API (free) + GitHub Actions (free) = nothing to pay.
 
 ---
 
@@ -20,7 +20,7 @@ GitHub Actions (daily 9 AM IST)
    2. Drop ones already seen (state stored in seen.json, committed back each run)
    3. Keyword pre-filter (MBA / marketing / management …) to save AI quota
    4. Gemini judges relevance + writes a 2-line summary
-   5. Relevant ones → WhatsApp via CallMeBot
+   5. Relevant ones → Telegram message via your bot
 ```
 
 The first run just records everything currently open as a baseline (no messages),
@@ -46,28 +46,33 @@ README.md
 1. Go to <https://aistudio.google.com/apikey> and sign in with a Google account.
 2. Click **Create API key** → copy it.
 
-### 3. Get your free CallMeBot WhatsApp key
-1. Save this number in your phone contacts: **+34 644 51 95 23**
-2. From your WhatsApp, send it this exact message: **`I allow callmebot to send me messages`**
-3. You'll get a reply with your personal **apikey** (usually within a couple of minutes).
-   *(Full instructions: <https://www.callmebot.com/blog/free-api-whatsapp-messages/>)*
+### 3. Create your free Telegram bot and get your chat id
+1. In Telegram, search for **@BotFather**, start it, and send **`/newbot`**. Follow the
+   prompts (give it any name and a username ending in `bot`). BotFather replies with a
+   **bot token** that looks like `123456789:AAE...` — copy it.
+2. Now open the bot you just created and send it **any message** (e.g. "hi"). This is
+   required so the bot is allowed to message you back.
+3. Get your **chat id**: in Telegram search **@userinfobot**, start it, and it replies
+   with your numeric **Id** — that's your `TELEGRAM_CHAT_ID`.
+   *(Alternative: open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser
+   after messaging your bot, and read the `"chat":{"id": ...}` value.)*
 
 ### 4. Add your three secrets to GitHub
 In your repo: **Settings → Secrets and variables → Actions → New repository secret**.
 Add each of these (names must match exactly):
 
-| Secret name        | Value                                                        |
-|--------------------|-------------------------------------------------------------|
-| `GEMINI_API_KEY`   | the key from step 2                                          |
-| `CALLMEBOT_APIKEY` | the apikey from step 3                                       |
-| `WHATSAPP_PHONE`   | your number with country code, digits only — e.g. `919876543210` |
+| Secret name          | Value                                          |
+|----------------------|------------------------------------------------|
+| `GEMINI_API_KEY`     | the key from step 2                            |
+| `TELEGRAM_BOT_TOKEN` | the bot token from BotFather (step 3.1)        |
+| `TELEGRAM_CHAT_ID`   | your numeric chat id (step 3.3)                |
 
 > Secrets are encrypted by GitHub and are never printed in logs. Keep them out of the code.
 
 ### 5. Turn it on and test
 1. Go to the **Actions** tab → enable workflows if prompted.
 2. Open **Unstop Case Competition Notifier** → **Run workflow** (the `workflow_dispatch` button).
-3. The **first** manual run creates the baseline (no WhatsApp — that's expected).
+3. The **first** manual run creates the baseline (no Telegram message — that's expected).
 4. Run it a **second** time to confirm it completes cleanly. From then on it runs
    automatically every day at 9 AM IST and messages you about genuinely new, relevant comps.
 
@@ -92,7 +97,8 @@ Everything you'd want to tweak is at the top of **`unstop_notifier.py`**:
 - Unstop's listing endpoint is unofficial (the same one their website uses). It works well
   for a personal tool but could change; if fetches start failing, re-copy the URL from
   your browser as above.
-- CallMeBot only sends to **your own** number (no groups/images) — perfect for a personal alert.
+- Telegram Bot API is free and unlimited for this kind of personal alert, and far more
+  reliable than the WhatsApp bot services.
 - Gemini's free tier is far more than enough for a handful of competitions per day.
 - If a run fails transiently (network/Gemini), those listings stay "unseen" and are retried
   on the next run, so nothing is silently lost.

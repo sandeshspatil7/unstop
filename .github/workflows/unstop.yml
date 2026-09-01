@@ -28,8 +28,8 @@ jobs:
       - name: Run notifier
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
-          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python unstop_notifier.py
 
       - name: Commit updated state
