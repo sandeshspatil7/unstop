@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""
+Unstop MBA / Marketing Case-Competition Notifier
+------------------------------------------------
+Runs on a schedule (via GitHub Actions). Each run it:
+  1. Fetches the latest OPEN competitions from Unstop's public listing endpoint.
+  2. Skips anything it has already seen (state kept in seen.json).
+  3. Runs new listings through a lightweight keyword pre-filter to save AI quota.
+  4. Asks Google Gemini (free API) to judge relevance + write a short summary.
+  5. Sends the relevant ones to your WhatsApp via the free CallMeBot API.
+
+No paid services required. Gemini free tier + CallMeBot + GitHub Actions = $0.
+
+Secrets are read from environment variables (set as GitHub Actions Secrets):
+  GEMINI_API_KEY     -> from https://aistudio.google.com/apikey
+  CALLMEBOT_APIKEY   -> from the CallMeBot WhatsApp activation
+  WHATSAPP_PHONE     -> your number incl. country code, digits only e.g. 919876543210
+"""
+
+import json
+import os
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+import requests
+
+# ---------------------------------------------------------------------------
+# CONFIG  -- edit these to change what gets tracked
+# ---------------------------------------------------------------------------
+
+# Unstop public listing endpoint. You can copy a more specific URL from your
+# browser (F12 -> Network -> Fetch/XHR -> the "search-result" request) if you
+# want to pre-filter by category on Unstop's side. This default pulls the most
+# recently opened competitions.
+UNSTOP_API_URL = (
+    "https://unstop.com/api/public/opportunity/search-result"
+    "?opportunity=competitions&per_page=30&oppstatus=open&page=1"
+)
+
+# How many listings to inspect per run (kept small so the job stays fast).
+# The endpoint returns newest-first, so 30 is plenty for a once-a-day check.
+
+# Set to False to send EVERY new competition to Gemini (uses more free quota).
+# Set to True to only send listings that look MBA/marketing/management related.
+USE_KEYWORD_PREFILTER = True
+
+# Words that make a listing worth sending to Gemini. Matched (case-insensitive)
+# against the title, eligibility filters and subtype. Add/remove freely.
+PREFILTER_KEYWORDS = [
+    "mba", "b-school", "business school", "management", "marketing", "brand",
+    "strategy", "consulting", "case study", "case competition", "business",
+    "finance", "product", "b-plan", "business plan", "commerce",
+]
+
+# ---------------------------------------------------------------------------
+# YOUR "MIDDLE PROMPT" -- this is where you tell the AI what YOU care about.
+# Edit the wording to sharpen the filter (e.g. name specific colleges, require
+# a minimum prize, restrict to national events, etc.).
+# ---------------------------------------------------------------------------
+RELEVANCE_PROMPT = """You are helping an MBA student who is focused on MARKETING.
+Decide whether the competition below is relevant to them.
+
+RELEVANT = an MBA / business-school / management case competition — especially
+marketing, branding, strategy, consulting or general business case challenges.
+NOT RELEVANT = pure coding, hackathons, engineering, pure design, quizzes, or
+anything unrelated to management/marketing.
+
+Competition details:
+- Title: {title}
+- Organiser / College: {college}
+- Eligibility filters: {filters}
+- Type / Subtype: {type} / {subtype}
+- Region: {region}
+- Team size: {team}
+- Prizes: {prizes}
+
+Respond with STRICT JSON only (no markdown, no code fences), exactly this shape:
+{{"relevant": true or false, "college": "<organising college or company>", "summary": "<2-sentence plain-English summary of what the case/competition is about>"}}
+"""
+
+# Gemini model. If this ever errors as "not found", swap to "gemini-flash-latest"
+# or "gemini-2.5-flash-lite" (both on the free tier).
+GEMINI_MODEL = "gemini-2.5-flash"
+
+SEEN_FILE = Path(__file__).parent / "seen.json"
+
+# A browser-like User-Agent so Unstop returns JSON rather than blocking us.
+HTTP_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    ),
+    "Accept": "application/json",
+}
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def load_seen() -> set:
+    if SEEN_FILE.exists():
+        try:
+            return set(json.loads(SEEN_FILE.read_text() or "[]"))
+        except (json.JSONDecodeError, ValueError):
+            log("WARN: seen.json was unreadable; treating as empty.")
+    return set()
+
+
+def save_seen(ids: set) -> None:
+    SEEN_FILE.write_text(json.dumps(sorted(ids)))
+
+
+def fetch_competitions() -> list:
+    resp = requests.get(UNSTOP_API_URL, headers=HTTP_HEADERS, timeout=30)
+    resp.raise_for_status()
+    payload = resp.json()
+    # Listings live at data.data (confirmed against the live endpoint).
+    data = payload.get("data", {})
+    listings = data.get("data", []) if isinstance(data, dict) else []
+    if not isinstance(listings, list):
+        log("WARN: unexpected response shape; no listings found.")
+        return []
+    return listings
+
+
+def competition_url(comp: dict) -> str:
+    for key in ("seo_url", "public_url", "short_url"):
+        val = comp.get(key)
+        if val:
+            return val if str(val).startswith("http") else f"https://unstop.com/{str(val).lstrip('/')}"
+    return f"https://unstop.com/competitions/{comp.get('id', '')}"
+
+
+def filters_text(comp: dict) -> str:
+    out = []
+    for f in comp.get("filters", []) or []:
+        if isinstance(f, dict):
+            out.append(str(f.get("name") or f.get("value") or ""))
+        else:
+            out.append(str(f))
+    return ", ".join([x for x in out if x])
+
+
+def prizes_text(comp: dict) -> str:
+    out = []
+    for p in comp.get("prizes", []) or []:
+        if isinstance(p, dict):
+            cash = p.get("cash")
+            rank = p.get("rank")
+            if cash:
+                out.append(f"Rank {rank}: {cash}" if rank else str(cash))
+    return "; ".join(out) if out else "Not specified"
+
+
+def team_text(comp: dict) -> str:
+    req = comp.get("regnRequirements") or {}
+    lo, hi = req.get("min_team_size"), req.get("max_team_size")
+    if lo and hi:
+        return f"{lo}-{hi} members" if lo != hi else f"{lo} member(s)"
+    return "Not specified"
+
+
+def passes_prefilter(comp: dict) -> bool:
+    if not USE_KEYWORD_PREFILTER:
+        return True
+    haystack = " ".join([
+        str(comp.get("title", "")),
+        str(comp.get("subtype", "")),
+        filters_text(comp),
+    ]).lower()
+    return any(kw in haystack for kw in PREFILTER_KEYWORDS)
+
+
+def ask_gemini(comp: dict, api_key: str) -> dict | None:
+    prompt = RELEVANCE_PROMPT.format(
+        title=comp.get("title", ""),
+        college=(comp.get("organisation") or {}).get("name", "Unknown"),
+        filters=filters_text(comp) or "None listed",
+        type=comp.get("type", ""),
+        subtype=comp.get("subtype", ""),
+        region=comp.get("region", ""),
+        team=team_text(comp),
+        prizes=prizes_text(comp),
+    )
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{GEMINI_MODEL}:generateContent?key={api_key}"
+    )
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"response_mime_type": "application/json", "temperature": 0.2},
+    }
+    try:
+        r = requests.post(url, json=body, timeout=60)
+        r.raise_for_status()
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return json.loads(text)
+    except (requests.RequestException, KeyError, IndexError, json.JSONDecodeError) as e:
+        log(f"  ! Gemini call failed for '{comp.get('title','')}': {e}")
+        return None
+
+
+def send_whatsapp(message: str, phone: str, api_key: str) -> bool:
+    url = (
+        "https://api.callmebot.com/whatsapp.php?"
+        + urllib.parse.urlencode({"phone": phone, "text": message, "apikey": api_key})
+    )
+    try:
+        r = requests.get(url, timeout=30)
+        r.raise_for_status()
+        return True
+    except requests.RequestException as e:
+        log(f"  ! WhatsApp send failed: {e}")
+        return False
+
+
+def build_message(comp: dict, verdict: dict) -> str:
+    college = verdict.get("college") or (comp.get("organisation") or {}).get("name", "Unknown")
+    lines = [
+        "🎯 New MBA/Marketing Case Competition",
+        "",
+        f"*{comp.get('title', 'Untitled')}*",
+        f"🏫 {college}",
+        f"📝 {verdict.get('summary', '').strip()}",
+        f"🏆 Prize: {prizes_text(comp)}",
+        f"👥 Team: {team_text(comp)}",
+        f"📍 {comp.get('region', 'N/A')}",
+        f"⏰ Deadline: {comp.get('end_date', 'N/A')}",
+        f"🔗 {competition_url(comp)}",
+    ]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    callmebot_key = os.environ.get("CALLMEBOT_APIKEY", "").strip()
+    phone = os.environ.get("WHATSAPP_PHONE", "").strip()
+
+    dry_run = "--dry-run" in sys.argv
+    if not dry_run and not all([gemini_key, callmebot_key, phone]):
+        log("ERROR: Missing one of GEMINI_API_KEY / CALLMEBOT_APIKEY / WHATSAPP_PHONE.")
+        return 1
+
+    first_run = not SEEN_FILE.exists()
+    seen = load_seen()
+
+    log("Fetching Unstop competitions...")
+    try:
+        comps = fetch_competitions()
+    except requests.RequestException as e:
+        log(f"ERROR: could not fetch Unstop listings: {e}")
+        return 1
+    log(f"Fetched {len(comps)} listing(s).")
+
+    new_comps = [c for c in comps if str(c.get("id")) not in seen]
+    log(f"{len(new_comps)} new since last run.")
+
+    # First run: record everything as a baseline and DON'T notify, so you don't
+    # get flooded with every currently-open competition on day one.
+    if first_run:
+        for c in comps:
+            seen.add(str(c.get("id")))
+        save_seen(seen)
+        log("First run: baseline saved, no notifications sent. Future runs alert on new listings only.")
+        return 0
+
+    notified = 0
+    for comp in new_comps:
+        cid = str(comp.get("id"))
+        title = comp.get("title", "Untitled")
+
+        if not passes_prefilter(comp):
+            log(f"- Skip (prefilter): {title}")
+            seen.add(cid)
+            continue
+
+        log(f"* Evaluating: {title}")
+        if dry_run:
+            log(f"  [dry-run] would ask Gemini + notify. URL: {competition_url(comp)}")
+            continue
+
+        verdict = ask_gemini(comp, gemini_key)
+        if verdict is None:
+            # Transient failure: leave it unseen so the next run retries it.
+            log("  ! Skipping (will retry next run).")
+            continue
+
+        seen.add(cid)  # successfully evaluated -> never re-evaluate
+        if verdict.get("relevant") is True:
+            msg = build_message(comp, verdict)
+            if send_whatsapp(msg, phone, callmebot_key):
+                notified += 1
+                log(f"  ✓ WhatsApp sent: {title}")
+            time.sleep(2)  # be gentle with CallMeBot
+        else:
+            log("  – Not relevant.")
+        time.sleep(1)  # be gentle with the Gemini free tier
+
+    if not dry_run:
+        save_seen(seen)
+    log(f"Done. {notified} notification(s) sent this run.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

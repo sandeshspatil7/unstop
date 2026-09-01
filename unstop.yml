@@ -1,0 +1,45 @@
+name: Unstop Case Competition Notifier
+
+on:
+  schedule:
+    # 03:30 UTC = 09:00 IST, once every day.
+    # (GitHub runs schedules in UTC and may delay a few minutes at peak times.)
+    - cron: "30 3 * * *"
+  workflow_dispatch: {}   # lets you run it manually from the Actions tab
+
+permissions:
+  contents: write         # needed so the job can commit seen.json back
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run notifier
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+        run: python unstop_notifier.py
+
+      - name: Commit updated state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add seen.json
+          if git diff --staged --quiet; then
+            echo "No state change to commit."
+          else
+            git commit -m "Update seen competitions [skip ci]"
+            git push
+          fi
