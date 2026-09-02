@@ -48,36 +48,42 @@ USE_KEYWORD_PREFILTER = True
 # Words that make a listing worth sending to Gemini. Matched (case-insensitive)
 # against the title, eligibility filters and subtype. Add/remove freely.
 PREFILTER_KEYWORDS = [
-    "mba", "b-school", "business school", "management", "marketing", "brand",
-    "strategy", "consulting", "case study", "case competition", "business",
-    "finance", "product", "b-plan", "business plan", "commerce",
+    "mba", "pgdm", "b-school", "business school", "management", "marketing",
+    "brand", "strategy", "consulting", "case study", "case competition",
+    "business", "product", "operations", "analytics", "entrepreneur",
+    "sustainability", "esg", "b-plan", "business plan", "commerce",
 ]
 
 # ---------------------------------------------------------------------------
-# YOUR "MIDDLE PROMPT" -- this is where you tell the AI what YOU care about.
-# Edit the wording to sharpen the filter (e.g. name specific colleges, require
-# a minimum prize, restrict to national events, etc.).
+# YOUR "MIDDLE PROMPT" -- your relevance filter. The {{double-brace}}
+# placeholders are filled in at runtime (see ask_gemini). The model must return
+# JSON: {"is_relevant": bool, "domain": "...", "reason": "..."}. Edit freely --
+# this text is kept identical to the copy saved on your Desktop.
 # ---------------------------------------------------------------------------
-RELEVANCE_PROMPT = """You are helping an MBA student who is focused on MARKETING.
-Decide whether the competition below is relevant to them.
-
-RELEVANT = an MBA / business-school / management case competition — especially
-marketing, branding, strategy, consulting or general business case challenges.
-NOT RELEVANT = pure coding, hackathons, engineering, pure design, quizzes, or
-anything unrelated to management/marketing.
-
+RELEVANCE_PROMPT = """You are a relevance filter for case competition listings on Unstop.
+The user is an MBA student focused on consulting, marketing, strategy, product, and general management. Finance is explicitly out of scope.
+Given the competition details below, decide whether it is relevant.
+A competition is RELEVANT only if ALL of these hold:
+1. Eligibility includes MBA / PGDM / postgraduate management students (either explicitly, or via broad "any student / working professional" eligibility that doesn't exclude MBAs).
+2. It is hosted by, or targeted at students of, an MBA-oriented institution or a corporate recruiter of MBA talent. Strong positive signals: IIMs, IITs (their DoMS/SJMSOM/VGSoM/etc.), ISB, XLRI, FMS, MDI, SPJIMR, NMIMS, top B-schools, or major companies (consulting firms, FMCG, tech, D2C brands) running flagship case comps.
+3. The domain is one of: consulting, marketing, brand, strategy, product management, business/general management, operations, sustainability/ESG-strategy, HR/people, entrepreneurship, or analytics applied to business problems.
+A competition is NOT RELEVANT if ANY of these hold:
+- Domain is primarily finance: investment banking, equity research, trading, quant, FP&A, valuation, wealth management, fintech-lending, stock-pitch, M&A modeling, CFA-style challenges.
+- Eligibility is restricted to school students, undergrads only, or a specific engineering branch with no management track.
+- It is a pure coding hackathon, DSA contest, engineering design challenge, or research paper submission with no business case component.
+- It is a PhD / academic research competition.
+Return ONLY a compact JSON object, no prose, no code fences:
+{
+  "is_relevant": true | false,
+  "domain": "consulting" | "marketing" | "strategy" | "product" | "general_management" | "operations" | "analytics" | "finance" | "other",
+  "reason": "one short sentence, max 20 words"
+}
 Competition details:
-- Title: {title}
-- Organiser / College: {college}
-- Eligibility filters: {filters}
-- Type / Subtype: {type} / {subtype}
-- Region: {region}
-- Team size: {team}
-- Prizes: {prizes}
-
-Respond with STRICT JSON only (no markdown, no code fences), exactly this shape:
-{{"relevant": true or false, "college": "<organising college or company>", "summary": "<2-sentence plain-English summary of what the case/competition is about>"}}
-"""
+Title: {{title}}
+Organizer: {{organizer}}
+Eligibility: {{eligibility}}
+Categories/Tags: {{categories}}
+Description: {{description}}"""
 
 # Gemini model. If this ever errors as "not found", swap to "gemini-flash-latest"
 # or "gemini-2.5-flash-lite" (both on the free tier).
@@ -177,15 +183,24 @@ def passes_prefilter(comp: dict) -> bool:
 
 
 def ask_gemini(comp: dict, api_key: str) -> dict | None:
-    prompt = RELEVANCE_PROMPT.format(
-        title=comp.get("title", ""),
-        college=(comp.get("organisation") or {}).get("name", "Unknown"),
-        filters=filters_text(comp) or "None listed",
-        type=comp.get("type", ""),
-        subtype=comp.get("subtype", ""),
-        region=comp.get("region", ""),
-        team=team_text(comp),
-        prizes=prizes_text(comp),
+    organizer = (comp.get("organisation") or {}).get("name", "Unknown")
+    eligibility = filters_text(comp) or "Not specified"
+    categories = " / ".join(
+        [str(comp.get("type", "")), str(comp.get("subtype", ""))]
+    ).strip(" /") or "Not specified"
+    description = (
+        f"Region: {comp.get('region', 'N/A')}; Team size: {team_text(comp)}; "
+        f"Prizes: {prizes_text(comp)}; Registrations: {comp.get('registerCount', 'N/A')}"
+    )
+    # Fill the {{placeholders}} via replace() (not .format) so the literal JSON
+    # braces in the prompt are preserved.
+    prompt = (
+        RELEVANCE_PROMPT
+        .replace("{{title}}", str(comp.get("title", "")))
+        .replace("{{organizer}}", organizer)
+        .replace("{{eligibility}}", eligibility)
+        .replace("{{categories}}", categories)
+        .replace("{{description}}", description)
     )
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -221,13 +236,20 @@ def send_telegram(message: str, bot_token: str, chat_id: str) -> bool:
 
 
 def build_message(comp: dict, verdict: dict) -> str:
-    college = verdict.get("college") or (comp.get("organisation") or {}).get("name", "Unknown")
+    college = (comp.get("organisation") or {}).get("name", "Unknown")
+    domain = (verdict.get("domain") or "").strip()
+    reason = (verdict.get("reason") or "").strip()
     lines = [
-        "🎯 New MBA/Marketing Case Competition",
+        "🎯 New MBA Case Competition",
         "",
         f"{comp.get('title', 'Untitled')}",
         f"🏫 {college}",
-        f"📝 {verdict.get('summary', '').strip()}",
+    ]
+    if domain:
+        lines.append(f"🧭 Domain: {domain}")
+    if reason:
+        lines.append(f"📝 {reason}")
+    lines += [
         f"🏆 Prize: {prizes_text(comp)}",
         f"👥 Team: {team_text(comp)}",
         f"📍 {comp.get('region', 'N/A')}",
@@ -312,7 +334,7 @@ def main() -> int:
             continue
 
         seen.add(cid)  # successfully evaluated -> never re-evaluate
-        if verdict.get("relevant") is True:
+        if verdict.get("is_relevant") is True:
             msg = build_message(comp, verdict)
             if send_telegram(msg, tg_token, tg_chat_id):
                 notified += 1
