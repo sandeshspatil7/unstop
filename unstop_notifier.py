@@ -334,7 +334,7 @@ def main() -> int:
             continue
 
         seen.add(cid)  # successfully evaluated -> never re-evaluate
-        if verdict.get("is_relevant") is True:
+        if verdict.get("is_relevant") in (True, "true", "True", "yes"):
             msg = build_message(comp, verdict)
             if send_telegram(msg, tg_token, tg_chat_id):
                 notified += 1
