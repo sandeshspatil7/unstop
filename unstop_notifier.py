@@ -97,7 +97,11 @@ HTTP_HEADERS = {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     ),
-    "Accept": "application/json",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://unstop.com/competitions",
+    "Origin": "https://unstop.com",
+    "X-Requested-With": "XMLHttpRequest",
 }
 
 # ---------------------------------------------------------------------------
@@ -122,16 +126,29 @@ def save_seen(ids: set) -> None:
 
 
 def fetch_competitions() -> list:
-    resp = requests.get(UNSTOP_API_URL, headers=HTTP_HEADERS, timeout=30)
-    resp.raise_for_status()
-    payload = resp.json()
-    # Listings live at data.data (confirmed against the live endpoint).
-    data = payload.get("data", {})
-    listings = data.get("data", []) if isinstance(data, dict) else []
-    if not isinstance(listings, list):
-        log("WARN: unexpected response shape; no listings found.")
-        return []
-    return listings
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            resp = requests.get(UNSTOP_API_URL, headers=HTTP_HEADERS, timeout=30)
+            if resp.status_code != 200:
+                # Log the exact status + a snippet so failures are diagnosable.
+                log(f"  Unstop HTTP {resp.status_code} (attempt {attempt}): {resp.text[:200]}")
+                last_err = requests.HTTPError(f"HTTP {resp.status_code}")
+                time.sleep(3 * attempt)
+                continue
+            payload = resp.json()
+            # Listings live at data.data (confirmed against the live endpoint).
+            data = payload.get("data", {})
+            listings = data.get("data", []) if isinstance(data, dict) else []
+            if not isinstance(listings, list):
+                log("WARN: unexpected response shape; no listings found.")
+                return []
+            return listings
+        except requests.RequestException as e:
+            last_err = e
+            log(f"  Unstop fetch attempt {attempt} failed: {e}")
+            time.sleep(3 * attempt)
+    raise last_err or requests.RequestException("Unstop fetch failed after retries")
 
 
 def competition_url(comp: dict) -> str:
