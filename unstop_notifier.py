@@ -316,7 +316,17 @@ def main() -> int:
 
     dry_run = "--dry-run" in sys.argv
     if not dry_run and not all([gemini_key, tg_token, tg_chat_id]):
-        log("ERROR: Missing one of GEMINI_API_KEY / TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID.")
+        present = {
+            "GEMINI_API_KEY": bool(gemini_key),
+            "TELEGRAM_BOT_TOKEN": bool(tg_token),
+            "TELEGRAM_CHAT_ID": bool(tg_chat_id),
+        }
+        msg = "Missing required secret(s). Present flags (true = set): " + json.dumps(present)
+        log("ERROR: " + msg)
+        try:
+            (Path(__file__).parent / "last_error.txt").write_text(msg)
+        except OSError:
+            pass
         return 1
 
     first_run = not SEEN_FILE.exists()
