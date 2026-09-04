@@ -11,6 +11,10 @@ on:
         description: "Send a test Telegram message (skips Unstop check)"
         type: boolean
         default: false
+      simulate_failure:
+        description: "Force a failure (to test the failure alert)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write         # needed so the job can commit seen.json back
@@ -36,6 +40,9 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          if [ "${{ inputs.simulate_failure }}" = "true" ]; then
+            echo "Simulating a failure to test the failure alert."; exit 1
+          fi
           if [ "${{ inputs.test_notify }}" = "true" ]; then
             python unstop_notifier.py --test-notify
           else
@@ -55,3 +62,18 @@ jobs:
             git commit -m "Update state [skip ci]"
             git push
           fi
+
+      - name: Alert on failure
+        if: failure()   # fires whenever the notifier step failed, for any reason
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          REASON="(open the Actions log for details)"
+          if [ -f last_error.txt ]; then REASON="$(head -c 300 last_error.txt)"; fi
+          MSG="⚠️ Unstop notifier FAILED ($(date -u '+%Y-%m-%d %H:%M') UTC)
+          Reason: ${REASON}
+          Logs: https://github.com/sandeshspatil7/unstop/actions"
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" >/dev/null || true
