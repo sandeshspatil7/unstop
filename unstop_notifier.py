@@ -125,30 +125,43 @@ def save_seen(ids: set) -> None:
     SEEN_FILE.write_text(json.dumps(sorted(ids)))
 
 
+def _extract_listings(payload: dict) -> list:
+    data = payload.get("data", {})
+    listings = data.get("data", []) if isinstance(data, dict) else []
+    return listings if isinstance(listings, list) else []
+
+
 def fetch_competitions() -> list:
-    last_err = None
-    for attempt in range(1, 4):
+    """Fetch Unstop listings. Unstop (Cloudflare) blocks datacenter IPs like
+    GitHub Actions runners, so we try the API directly first, then fall back to
+    free public proxy relays that fetch from a non-blocked IP."""
+    from urllib.parse import quote
+    q = quote(UNSTOP_API_URL, safe="")
+    routes = [
+        ("direct", UNSTOP_API_URL),
+        ("allorigins", f"https://api.allorigins.win/raw?url={q}"),
+        ("corsproxy", f"https://corsproxy.io/?url={q}"),
+        ("codetabs", f"https://api.codetabs.com/v1/proxy/?quest={UNSTOP_API_URL}"),
+    ]
+    errors = []
+    for name, url in routes:
         try:
-            resp = requests.get(UNSTOP_API_URL, headers=HTTP_HEADERS, timeout=30)
+            resp = requests.get(url, headers=HTTP_HEADERS, timeout=45)
             if resp.status_code != 200:
-                # Log the exact status + a snippet so failures are diagnosable.
-                log(f"  Unstop HTTP {resp.status_code} (attempt {attempt}): {resp.text[:200]}")
-                last_err = requests.HTTPError(f"HTTP {resp.status_code}")
-                time.sleep(3 * attempt)
+                msg = f"{name}: HTTP {resp.status_code} {resp.text[:120]!r}"
+                log("  " + msg)
+                errors.append(msg)
                 continue
-            payload = resp.json()
-            # Listings live at data.data (confirmed against the live endpoint).
-            data = payload.get("data", {})
-            listings = data.get("data", []) if isinstance(data, dict) else []
-            if not isinstance(listings, list):
-                log("WARN: unexpected response shape; no listings found.")
-                return []
-            return listings
-        except requests.RequestException as e:
-            last_err = e
-            log(f"  Unstop fetch attempt {attempt} failed: {e}")
-            time.sleep(3 * attempt)
-    raise last_err or requests.RequestException("Unstop fetch failed after retries")
+            listings = _extract_listings(resp.json())
+            if listings:
+                log(f"  fetched {len(listings)} listing(s) via {name}")
+                return listings
+            errors.append(f"{name}: HTTP 200 but no listings in payload")
+        except Exception as e:  # noqa: BLE001 - want the reason recorded
+            msg = f"{name}: {type(e).__name__}: {e}"
+            log("  " + msg)
+            errors.append(msg)
+    raise RuntimeError("All Unstop fetch routes failed -> " + " | ".join(errors))
 
 
 def competition_url(comp: dict) -> str:
@@ -309,12 +322,25 @@ def main() -> int:
     first_run = not SEEN_FILE.exists()
     seen = load_seen()
 
+    err_file = Path(__file__).parent / "last_error.txt"
     log("Fetching Unstop competitions...")
     try:
         comps = fetch_competitions()
-    except requests.RequestException as e:
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        detail = f"{e}\n\n{traceback.format_exc()}"
         log(f"ERROR: could not fetch Unstop listings: {e}")
+        try:
+            err_file.write_text(detail)  # committed back so it can be inspected
+        except OSError:
+            pass
         return 1
+    # Fetch worked -> clear any stale error file from a previous failed run.
+    if err_file.exists():
+        try:
+            err_file.unlink()
+        except OSError:
+            pass
     log(f"Fetched {len(comps)} listing(s).")
 
     new_comps = [c for c in comps if str(c.get("id")) not in seen]

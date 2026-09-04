@@ -1,8 +1,6 @@
 name: Unstop Case Competition Notifier
 
 on:
-  push:
-    branches: [main]
   schedule:
     # 03:30 UTC = 09:00 IST, once every day.
     # (GitHub runs schedules in UTC and may delay a few minutes at peak times.)
@@ -45,14 +43,15 @@ jobs:
           fi
 
       - name: Commit updated state
+        if: always()   # run even if the notifier step failed, to save last_error.txt
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          # seen.json only exists after a real (non-test) run; ignore if absent
-          git add seen.json 2>/dev/null || true
+          # Commit whatever changed: seen.json on success, last_error.txt on failure.
+          git add -A
           if git diff --staged --quiet; then
             echo "No state change to commit."
           else
-            git commit -m "Update seen competitions [skip ci]"
+            git commit -m "Update state [skip ci]"
             git push
           fi
