@@ -15,6 +15,10 @@ on:
         description: "Force a failure (to test the failure alert)"
         type: boolean
         default: false
+      diagnose:
+        description: "Report how the live feed is being filtered (writes diagnostics.txt)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write         # needed so the job can commit seen.json back
@@ -43,7 +47,9 @@ jobs:
           if [ "${{ inputs.simulate_failure }}" = "true" ]; then
             echo "Simulating a failure to test the failure alert."; exit 1
           fi
-          if [ "${{ inputs.test_notify }}" = "true" ]; then
+          if [ "${{ inputs.diagnose }}" = "true" ]; then
+            python unstop_notifier.py --diagnose
+          elif [ "${{ inputs.test_notify }}" = "true" ]; then
             python unstop_notifier.py --test-notify
           else
             python unstop_notifier.py

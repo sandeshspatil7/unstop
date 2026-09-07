@@ -298,6 +298,35 @@ def main() -> int:
     tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
+    # --diagnose: fetch the live feed and report, per listing, whether it passes
+    # the keyword pre-filter and (if so) Gemini's verdict. Writes diagnostics.txt
+    # (committed by the workflow) for inspection. Does NOT notify or touch seen.json.
+    if "--diagnose" in sys.argv:
+        out = []
+        try:
+            comps = fetch_competitions()
+        except Exception as e:  # noqa: BLE001
+            (Path(__file__).parent / "diagnostics.txt").write_text(f"FETCH FAILED: {e}")
+            log(f"diagnose fetch failed: {e}")
+            return 1
+        out.append(f"Fetched {len(comps)} listings. Decisions for up to 15:")
+        for comp in comps[:15]:
+            title = str(comp.get("title", ""))[:70]
+            org = ((comp.get("organisation") or {}).get("name", ""))[:30]
+            pf = passes_prefilter(comp)
+            line = (f"- {title} | org={org} | filters={filters_text(comp)[:45]} "
+                    f"| prefilter={'PASS' if pf else 'DROP'}")
+            if pf and gemini_key:
+                v = ask_gemini(comp, gemini_key)
+                line += (f" | gemini_relevant={v.get('is_relevant')} "
+                         f"({v.get('domain')}: {str(v.get('reason',''))[:50]})") if v else " | gemini=ERROR"
+                time.sleep(1)
+            out.append(line)
+        report = "\n".join(out)
+        (Path(__file__).parent / "diagnostics.txt").write_text(report)
+        log(report)
+        return 0
+
     # --test-notify: send ONE sample Telegram message and exit. Confirms your
     # bot token + chat id work, without touching Unstop or the seen.json state.
     if "--test-notify" in sys.argv:
