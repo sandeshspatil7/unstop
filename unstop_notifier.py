@@ -85,9 +85,10 @@ Eligibility: {{eligibility}}
 Categories/Tags: {{categories}}
 Description: {{description}}"""
 
-# Gemini model. If this ever errors as "not found", swap to "gemini-flash-latest"
-# or "gemini-2.5-flash-lite" (both on the free tier).
-GEMINI_MODEL = "gemini-2.5-flash"
+# Gemini model. Google retires old model names periodically. If a run's Gemini
+# health check (--diagnose) returns HTTP 404 "no longer available", update this to
+# the model name it recommends, or try the rolling alias "gemini-flash-latest".
+GEMINI_MODEL = "gemini-3.6-flash"
 
 SEEN_FILE = Path(__file__).parent / "seen.json"
 
