@@ -1,3 +1,7 @@
+GEMINI HEALTH: HTTP 404 | key_len=53 | model=gemini-2.5-flash | body={
+  "error": {
+    "code": 404,
+    "message": "This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.6-flash for the latest features and improvements. We recommend you to use the Inter
 Fetched 30 listings. Decisions for up to 15:
 - StratVerse 2.0: Strategy in Movies & TV | org=Indian Institute of Management | filters=All | prefilter=PASS | gemini=ERROR
 - Moneyball: The Football Auction (Interface 2026) | org=Department of Management (DoM) | filters=Undergraduate, Postgraduate, Engineering Stud | prefilter=PASS | gemini=ERROR
