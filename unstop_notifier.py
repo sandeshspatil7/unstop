@@ -309,6 +309,15 @@ def main() -> int:
             (Path(__file__).parent / "diagnostics.txt").write_text(f"FETCH FAILED: {e}")
             log(f"diagnose fetch failed: {e}")
             return 1
+        # Gemini health check — reveals WHY calls fail (bad key, wrong model, quota).
+        try:
+            turl = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{GEMINI_MODEL}:generateContent?key={gemini_key}")
+            tr = requests.post(turl, json={"contents": [{"parts": [{"text": "Reply OK"}]}]}, timeout=30)
+            out.append(f"GEMINI HEALTH: HTTP {tr.status_code} | key_len={len(gemini_key)} "
+                       f"| model={GEMINI_MODEL} | body={tr.text[:250]}")
+        except Exception as e:  # noqa: BLE001
+            out.append(f"GEMINI HEALTH: exception {type(e).__name__}: {e}")
         out.append(f"Fetched {len(comps)} listings. Decisions for up to 15:")
         for comp in comps[:15]:
             title = str(comp.get("title", ""))[:70]
