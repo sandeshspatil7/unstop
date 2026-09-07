@@ -1,0 +1,16 @@
+Fetched 30 listings. Decisions for up to 15:
+- StratVerse 2.0: Strategy in Movies & TV | org=Indian Institute of Management | filters=All | prefilter=PASS | gemini=ERROR
+- Moneyball: The Football Auction (Interface 2026) | org=Department of Management (DoM) | filters=Undergraduate, Postgraduate, Engineering Stud | prefilter=PASS | gemini=ERROR
+- HackCelestial 3.0 | org=Pillai University, Navi Mumbai | filters=Undergraduate, Engineering Students, Arts, Co | prefilter=PASS | gemini=ERROR
+- DevHack 2026 | org=GDG On Campus IIMT, Meerut | filters=All | prefilter=DROP
+- EIC VentureX: Idea To Impact Hackathon | org=Punjab Engineering College (PE | filters=Undergraduate, Postgraduate, Engineering Stud | prefilter=PASS | gemini=ERROR
+- The Pi Quiz | Seniors | org=Indian Institute of Management | filters=School Students | prefilter=DROP
+- ZeroBreach 2.0 CTF 2026 | org=Sanjivani College of Engineeri | filters=All | prefilter=DROP
+- CodeClash 1.0 – National Coding Competition | org=Meerut Institute of Technology | filters=Undergraduate, Postgraduate, Engineering Stud | prefilter=PASS | gemini=ERROR
+- Biggest Tech Quiz | org=Prasad Institute of Technology | filters=All | prefilter=DROP
+- The Pi Quiz | Droppers | org=Indian Institute of Management | filters=All | prefilter=DROP
+- Build with bharat 4.0 | org=Codeverse | filters=Undergraduate, Postgraduate, Engineering Stud | prefilter=PASS | gemini=ERROR
+- Data Quest 3.0 Prelims | org=Vellore Institute of Technolog | filters=All | prefilter=DROP
+- Secura | org=SRM Institute of Science & Tec | filters=All | prefilter=DROP
+- Ideathon 4.0 | org=RV University, Bangalore | filters=All | prefilter=DROP
+- ARC's Line Follower Hackathon | org=KPR Institute of Engineering a | filters=All | prefilter=DROP
