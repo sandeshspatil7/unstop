@@ -241,14 +241,24 @@ def ask_gemini(comp: dict, api_key: str) -> dict | None:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"response_mime_type": "application/json", "temperature": 0.2},
     }
-    try:
-        r = requests.post(url, json=body, timeout=60)
-        r.raise_for_status()
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return json.loads(text)
-    except (requests.RequestException, KeyError, IndexError, json.JSONDecodeError) as e:
-        log(f"  ! Gemini call failed for '{comp.get('title','')}': {e}")
-        return None
+    # Retry transient overloads (429/500/503) — Gemini's flash models get busy.
+    for attempt in range(1, 4):
+        try:
+            r = requests.post(url, json=body, timeout=60)
+            if r.status_code in (429, 500, 503) and attempt < 3:
+                log(f"  Gemini {r.status_code} for '{comp.get('title','')}' (attempt {attempt}); retrying...")
+                time.sleep(5 * attempt)
+                continue
+            r.raise_for_status()
+            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return json.loads(text)
+        except (requests.RequestException, KeyError, IndexError, json.JSONDecodeError) as e:
+            log(f"  ! Gemini attempt {attempt} failed for '{comp.get('title','')}': {e}")
+            if attempt < 3:
+                time.sleep(5 * attempt)
+                continue
+            return None
+    return None
 
 
 def send_telegram(message: str, bot_token: str, chat_id: str) -> bool:
